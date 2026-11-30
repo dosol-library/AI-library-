@@ -1,0 +1,21 @@
+# 로컬 실행 산출물 · 시크릿 · 배포 캐시
+data/*
+!data/.gitkeep
+.dev.vars
+.env
+.env.*
+
+# Node / Wrangler
+node_modules/
+.wrangler/
+dist/
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 편집기
+.vscode/
+.idea/

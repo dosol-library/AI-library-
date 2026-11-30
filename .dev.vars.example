@@ -1,0 +1,7 @@
+# ai-office/.dev.vars.example
+# `npx wrangler dev` 로컬 실행용 값입니다. 이 파일을 `.dev.vars` 로 복사해 쓰세요.
+# (.dev.vars 는 .gitignore 에 있어 저장소에 올라가지 않습니다.)
+OFFICE_PASSWORD="doongi-office"
+OFFICE_API_KEY="dev-api-key-doongi"
+# 32바이트 이상 임의 문자열 (예: openssl rand -hex 32)
+OFFICE_SECRET="please-change-me-to-a-long-random-string"

@@ -1,0 +1,26 @@
+{
+  "name": "ai-office",
+  "version": "0.2.0",
+  "private": true,
+  "description": "기원 님과 둥이만의 아이소메트릭 AI 비서 오피스 (Node 로컬 서버 + Cloudflare Workers/D1 배포)",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server/server.mjs",
+    "test": "node scripts/test-api.mjs",
+    "test:worker": "node scripts/test-worker.mjs",
+    "test:all": "node scripts/test-api.mjs && node scripts/test-worker.mjs",
+    "shot": "python3 scripts/test-ui.py",
+    "say": "node scripts/doongi-say.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create doongi-office-db",
+    "db:migrate": "wrangler d1 migrations apply doongi-office-db --remote",
+    "db:migrate:local": "wrangler d1 migrations apply doongi-office-db --local"
+  },
+  "devDependencies": {
+    "wrangler": "^4.169.0"
+  }
+}
