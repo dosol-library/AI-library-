@@ -19,7 +19,7 @@
     {
       "binding": "DB",
       "database_name": "doongi-office-db",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "database_id": "edc6a7aa-fc55-4c97-a807-f5b7d7e7a001",
       "migrations_dir": "migrations"
     }
   ]

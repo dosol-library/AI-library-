@@ -4,6 +4,7 @@ data/*
 .dev.vars
 .env
 .env.*
+.deploy.json
 
 # Node / Wrangler
 node_modules/
