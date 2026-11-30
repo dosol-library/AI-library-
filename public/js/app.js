@@ -1,5 +1,6 @@
 // ai-office/public/js/app.js
-import { buildRoomSVG, headPercent, VIEWBOX } from './room.js';
+import { headPercent, VIEWBOX } from './room.js';
+import { buildRoomSVG } from './room-extras.js';
 import { avatarSVG } from './avatar.js';
 
 const $ = (sel) => document.querySelector(sel);
