@@ -6,8 +6,8 @@
 /** 방 정보 (server/seed.mjs 의 ROOM 과 같은 값) */
 export const ROOM = {
   id: 'office-1',
-  name: '둥이의 오피스',
-  subtitle: '기원 님 전용 AI 비서 오피스',
+  name: '도솔의 비서실',
+  subtitle: '기원 님 전담 비서 도솔의 1인 오피스',
   openAt: '05:30',
   closeAt: '23:00',
 };

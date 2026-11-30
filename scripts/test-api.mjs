@@ -1,5 +1,5 @@
 // ai-office/scripts/test-api.mjs
-// 서버를 임시 포트로 띄워 REST API 전체를 검증합니다.
+// 서버를 임시 포트로 띄워 「도솔의 비서실」 REST API 를 검증합니다.
 //   node scripts/test-api.mjs            (기본 4399 포트)
 //   PORT=4500 OFFICE_PASSWORD=... node scripts/test-api.mjs
 
@@ -79,71 +79,109 @@ try {
   console.log(`· 서버 시작 ${BASE}`);
 
   console.log('· 접근 제어');
-  check('로그인 없이 /api/state → 401', (await req('/api/state', { auth: false })).status, 401);
+  check('로그인 없이 /api/dashboard → 401', (await req('/api/dashboard', { auth: false })).status, 401);
   const home = await req('/', { auth: false });
   check('로그인 없이 화면 → 302', home.status, 302);
   check('리다이렉트 대상', home.location, '/login.html');
   check('틀린 비밀번호 → 401', (await req('/api/login', { method: 'POST', body: { password: 'nope' }, auth: false })).status, 401);
   check('맞는 비밀번호 → 200', (await req('/api/login', { method: 'POST', body: { password: PASSWORD }, auth: false })).status, 200);
   check('세션 쿠키로 화면 → 200', (await req('/')).status, 200);
-  check('로그인 없이 상태 변경 → 401', (await req('/api/agents/doongi/status', { method: 'POST', body: { status: 'away' }, auth: false })).status, 401);
-  check('방 주인은 상태 변경 가능(200)', (await req('/api/agents/doongi/status', { method: 'POST', body: { status: 'online', bubble: '출근' } })).status, 200);
+  check(
+    '로그인 없이 항목 추가 → 401',
+    (await req('/api/dashboard/items', { method: 'POST', body: { section: 'today', title: 'x' }, auth: false })).status,
+    401,
+  );
 
-  console.log('· 상태 조회');
-  const state = (await req('/api/state')).json;
-  check('비서 4명', state.agents.map((a) => a.id), ['doongi', 'gpt', 'claude', 'gemini']);
-  check('근무 3 / 자리비움 1', state.counts, { online: 3, away: 1, offline: 0 });
-  check('시드 메시지 있음', state.messages.length >= 7, true);
-  check('좌석 정보 포함', typeof state.agents[0].seat, 'string');
+  console.log('· 대시보드 조회');
+  const dash = (await req('/api/dashboard')).json;
+  check('도솔 한 명', dash.agent.id, 'dosol');
+  check('도솔 이름/역할', [dash.agent.name, dash.agent.role], ['도솔', '기원 님의 전담 비서']);
+  check('도솔 색', [dash.agent.color, dash.agent.accent], ['#E53935', '#FF8A65']);
+  check('섹션 5개', dash.sections.map((s) => s.key), ['today', 'schedule', 'shopping', 'living', 'errands']);
+  check('시드 항목 17개', dash.items.length, 17);
+  check('오늘 요약 weather 있음', typeof dash.summary.weather, 'string');
+  check('오늘 출첵 0', dash.checkins.count, 0);
+  check('섹션별 개수 합 = 전체', Object.values(dash.sectionCounts).reduce((a, b) => a + b, 0), dash.items.length);
+  check('예전 비서 없음', dash.items.some((item) => item.id === 'doongi'), false);
+  check('민감정보 없는 시드(주소 패턴 없음)', /402호|계룡로/.test(JSON.stringify(dash)), false);
+  check('/api/state 도 같은 응답', (await req('/api/state')).json.agent.id, 'dosol');
 
-  console.log('· 메시지 작성 (사람)');
-  const mine = await req('/api/messages', { method: 'POST', body: { text: '테스트 메시지입니다' } });
-  check('201 생성', mine.status, 201);
-  check('작성자 giwon', mine.json.message.authorId, 'giwon');
-  check('본문 일치', mine.json.message.text, '테스트 메시지입니다');
-  check('빈 메시지 → 400', (await req('/api/messages', { method: 'POST', body: { text: '   ' } })).status, 400);
-  check('외부 URL 이미지 → 400', (await req('/api/messages', { method: 'POST', body: { text: 'x', image: 'http://evil/x.png' } })).status, 400);
-  const tiny = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-  const withImage = await req('/api/messages', { method: 'POST', body: { text: '사진', image: tiny } });
-  check('이미지 첨부 저장', withImage.status === 201 && withImage.json.message.image === tiny, true);
+  console.log('· 항목 추가');
+  const created = await req('/api/dashboard/items', {
+    method: 'POST',
+    body: { section: 'schedule', title: '테스트 일정', note: '테스트 메모', meta: { emoji: '🧪', badge: '오늘', tone: 'blue' } },
+  });
+  check('201 생성', created.status, 201);
+  check('제목 일치', created.json.item.title, '테스트 일정');
+  check('섹션 일치', created.json.item.section, 'schedule');
+  check('meta 저장', created.json.item.meta.emoji, '🧪');
+  const itemId = created.json.item.id;
+  check('대시보드에 반영', created.json.dashboard.sectionCounts.schedule, 5);
+  check('빈 제목 → 400', (await req('/api/dashboard/items', { method: 'POST', body: { section: 'today', title: '  ' } })).status, 400);
+  check('잘못된 섹션 → 400', (await req('/api/dashboard/items', { method: 'POST', body: { section: 'nope', title: 'x' } })).status, 400);
 
-  console.log('· 메시지 작성 (에이전트 · API 키)');
-  const agentPost = await req('/api/messages', { method: 'POST', body: { authorId: 'doongi', text: '둥이가 API로 남긴 글' }, key: API_KEY });
-  check('에이전트 메시지 작성', agentPost.json.message.authorId, 'doongi');
-  check('없는 작성자 → 400', (await req('/api/messages', { method: 'POST', body: { authorId: 'ghost', text: 'x' }, key: API_KEY })).status, 400);
-  check('키 없으면 사람으로 기록되지 않음(401)', (await req('/api/messages', { method: 'POST', body: { authorId: 'doongi', text: 'x' }, auth: false })).status, 401);
+  console.log('· 항목 수정');
+  const patched = await req(`/api/dashboard/items/${itemId}`, { method: 'PATCH', body: { status: 'done' } });
+  check('상태 done', patched.json.item.status, 'done');
+  check('완료 후 남은 일정 4', patched.json.dashboard.sectionRemaining.schedule, 4);
+  const noted = await req(`/api/dashboard/items/${itemId}`, { method: 'PATCH', body: { note: '도솔: 확인했어요' } });
+  check('메모 수정', noted.json.item.note, '도솔: 확인했어요');
+  check('잘못된 상태 → 400', (await req(`/api/dashboard/items/${itemId}`, { method: 'PATCH', body: { status: 'nope' } })).status, 400);
+  check('없는 항목 → 404', (await req('/api/dashboard/items/ghost', { method: 'PATCH', body: { status: 'done' } })).status, 404);
 
-  console.log('· 비서 상태/말풍선');
-  const st = await req('/api/agents/gemini/status', { method: 'POST', body: { status: 'away', bubble: '테스트로 자리 비움' }, key: API_KEY });
-  check('상태 away 반영', st.json.agent.status, 'away');
-  check('말풍선 반영', st.json.agent.bubble, '테스트로 자리 비움');
-  check('자리비움 카운터 2', st.json.state.counts.away, 2);
+  console.log('· API 키(도솔 자동화)');
+  const agentAdd = await req('/api/dashboard/items', {
+    method: 'POST',
+    body: { section: 'errands', title: '도솔이 남긴 심부름', meta: { emoji: '💬', tone: 'violet' } },
+    key: API_KEY,
+  });
+  check('API 키로 항목 추가', agentAdd.status, 201);
+  const agentPatch = await req(`/api/dashboard/items/${agentAdd.json.item.id}`, {
+    method: 'PATCH',
+    body: { status: 'doing', note: '도솔: 지금 확인 중이에요' },
+    key: API_KEY,
+  });
+  check('API 키로 상태·메모 갱신', [agentPatch.json.item.status, agentPatch.json.item.note], ['doing', '도솔: 지금 확인 중이에요']);
+
+  console.log('· 오늘 요약');
+  const summary = await req('/api/dashboard/summary', {
+    method: 'PUT',
+    body: { weather: '대전 맑음 7° / -1°', highlight: '오늘 16:30 미용실' },
+    key: API_KEY,
+  });
+  check('요약 200', summary.status, 200);
+  check('날씨 반영', summary.json.summary.weather, '대전 맑음 7° / -1°');
+  check('하이라이트 반영', summary.json.dashboard.summary.highlight, '오늘 16:30 미용실');
+  check('updatedAt 기록', typeof summary.json.summary.updatedAt, 'string');
+
+  console.log('· 도솔 상태 · 출첵');
+  const away = await req('/api/agents/dosol/status', { method: 'POST', body: { status: 'away', bubble: '잠깐 자리 비웠어요' }, key: API_KEY });
+  check('자리비움 반영', away.json.agent.status, 'away');
+  check('말풍선 반영', away.json.agent.bubble, '잠깐 자리 비웠어요');
   check('없는 비서 → 404', (await req('/api/agents/nobody/status', { method: 'POST', body: { status: 'online' }, key: API_KEY })).status, 404);
-
-  console.log('· 출첵');
   const ci = await req('/api/checkin', { method: 'POST', body: {} });
-  check('출첵 카운트 1', ci.json.state.checkins.count, 1);
-  check('출첵 후 둥이 근무 중', ci.json.state.agents.find((a) => a.id === 'doongi').status, 'online');
-  check('출첵 메시지 생성', ci.json.message.authorId, 'giwon');
+  check('출첵 카운트 1', ci.json.dashboard.checkins.count, 1);
+  check('출첵 후 도솔 근무 중', ci.json.dashboard.agent.status, 'online');
   const ci2 = await req('/api/checkin', { method: 'POST', body: {} });
-  check('출첵 두 번째도 누적', ci2.json.state.checkins.count, 2);
+  check('출첵 누적 2', ci2.json.dashboard.checkins.count, 2);
 
-  console.log('· 확장 API');
-  const created = await req('/api/agents', { method: 'POST', body: { name: '테스트봇', role: '테스트', color: '#88CCDD' } });
-  check('비서 추가 201', created.status, 201);
-  check('빈 자리에 배정', created.json.agent.seat, 'desk-b3');
-  check('비서 5명', (await req('/api/state')).json.agents.length, 5);
-  const patched = await req('/api/agents/test', { method: 'PATCH', body: {} });
-  check('PATCH 잘못된 id → 404', patched.status, 404);
+  console.log('· 항목 삭제');
+  check('삭제 200', (await req(`/api/dashboard/items/${itemId}`, { method: 'DELETE' })).status, 200);
+  check('삭제 후 대시보드에서 사라짐', (await req('/api/dashboard')).json.items.some((item) => item.id === itemId), false);
+  check('없는 항목 삭제 → 404', (await req('/api/dashboard/items/ghost', { method: 'DELETE' })).status, 404);
 
   console.log('· 기타');
-  check('health 200', (await req('/api/health', { auth: false })).status, 200);
+  const health = await req('/api/health', { auth: false });
+  check('health 200', health.status, 200);
+  check('uptime 0 이상', health.json.uptime >= 0, true);
   check('없는 API → 404', (await req('/api/nope')).status, 404);
   const escape = await fetch(`${BASE}/%2e%2e/server/config.mjs`);
   const escapeBody = await escape.text();
   check('경로 탈출 차단(소스 노출 없음)', [403, 404].includes(escape.status) && !escapeBody.includes('OFFICE_PASSWORD'), true);
+  const login = await req('/login.html', { auth: false });
+  check('로그인 화면 안내문', login.status === 200, true);
   check('로그아웃 200', (await req('/api/logout', { method: 'POST' })).status, 200);
-  check('로그아웃 후 401', (await req('/api/state')).status, 401);
+  check('로그아웃 후 401', (await req('/api/dashboard')).status, 401);
 } catch (err) {
   fail += 1;
   console.error('예외:', err.message);

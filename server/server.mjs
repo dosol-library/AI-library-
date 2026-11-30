@@ -1,27 +1,25 @@
 // ai-office/server/server.mjs
 // 의존성 없는 Node.js HTTP 서버: REST API + 정적 프론트엔드.
 // Express/Hono 로 옮기기 쉽도록 라우팅은 표 형태로 단순하게 유지했습니다.
+// 응답 모양은 worker/index.mjs(Cloudflare 배포본)와 같습니다.
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { config, PUBLIC_DIR } from './config.mjs';
 import {
-  addAgent,
   addCheckin,
-  addMessage,
-  getState,
+  addItem,
+  deleteItem,
+  getDashboard,
   load,
-  setAgentConfig,
   setAgentStatus,
+  setSummary,
+  updateItem,
+  SECTION_KEYS,
+  STATUSES,
 } from './store.mjs';
-import {
-  checkPassword,
-  clearCookie,
-  identify,
-  issueSession,
-  sessionCookie,
-} from './auth.mjs';
+import { checkPassword, clearCookie, identify, issueSession, sessionCookie } from './auth.mjs';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -98,7 +96,8 @@ async function serveStatic(req, res, pathname) {
 
 /** API 라우트 표: [method, RegExp, handler] */
 const routes = [
-  ['GET', /^\/api\/health$/, async (req, res) => json(res, 200, { ok: true, uptime: process.uptime() })],
+  ['GET', /^\/api\/health$/, async (req, res) =>
+    json(res, 200, { ok: true, uptime: Math.max(0, Math.round(process.uptime() * 100) / 100) })],
 
   ['POST', /^\/api\/login$/, async (req, res) => {
     const body = await readBody(req);
@@ -112,79 +111,60 @@ const routes = [
   ['POST', /^\/api\/logout$/, async (req, res) =>
     json(res, 200, { ok: true }, { 'Set-Cookie': clearCookie() })],
 
-  ['GET', /^\/api\/state$/, async (req, res, ctx, url) => {
-    const limit = Math.min(Number(url.searchParams.get('limit') || 80), 300);
-    json(res, 200, getState({ limit }));
+  ['GET', /^\/api\/dashboard$/, async (req, res) => json(res, 200, getDashboard())],
+
+  // 예전 화면·스크립트 호환
+  ['GET', /^\/api\/state$/, async (req, res) => json(res, 200, getDashboard())],
+
+  ['POST', /^\/api\/dashboard\/items$/, async (req, res) => {
+    const body = await readBody(req);
+    if (!body.section) return json(res, 400, { error: 'section_required' });
+    if (!String(body.title || '').trim()) return json(res, 400, { error: 'title_required' });
+    const item = addItem(body);
+    if (!item) return json(res, 400, { error: 'invalid_item' });
+    json(res, 201, { ok: true, item, dashboard: getDashboard() });
   }],
 
-  ['POST', /^\/api\/messages$/, async (req, res, ctx) => {
+  ['PATCH', /^\/api\/dashboard\/items\/([\w-]+)$/, async (req, res, ctx, url, params) => {
     const body = await readBody(req);
-    const text = String(body.text || '').trim().slice(0, 2000);
-    const image = typeof body.image === 'string' ? body.image : null;
-    if (!text && !image) return json(res, 400, { error: 'empty_message' });
-    if (image && !/^data:image\/(png|jpe?g|gif|webp);base64,/.test(image)) {
-      return json(res, 400, { error: 'unsupported_image' });
-    }
-    if (image && image.length > 7_000_000) return json(res, 400, { error: 'image_too_large' });
+    if ('section' in body && !SECTION_KEYS.includes(body.section)) return json(res, 400, { error: 'invalid_section' });
+    if ('status' in body && !STATUSES.includes(body.status)) return json(res, 400, { error: 'invalid_status' });
+    const item = updateItem(params[0], body);
+    if (!item) return json(res, 404, { error: 'unknown_item' });
+    json(res, 200, { ok: true, item, dashboard: getDashboard() });
+  }],
 
-    let authorId = 'giwon';
-    let authorName = getState().owner.name;
-    let kind = 'user';
+  ['DELETE', /^\/api\/dashboard\/items\/([\w-]+)$/, async (req, res, ctx, url, params) => {
+    if (!deleteItem(params[0])) return json(res, 404, { error: 'unknown_item' });
+    json(res, 200, { ok: true, deleted: true, dashboard: getDashboard() });
+  }],
 
-    if (ctx.role === 'agent') {
-      const requested = body.authorId || 'doongi';
-      const agent = getState({ limit: 1 }).agents.find((a) => a.id === requested);
-      if (!agent) return json(res, 400, { error: 'unknown_author' });
-      authorId = agent.id;
-      authorName = agent.name;
-      kind = 'agent';
-    }
-    const message = addMessage({ authorId, authorName, kind, text, image });
-    json(res, 201, { ok: true, message, state: getState() });
+  ['PUT', /^\/api\/dashboard\/summary$/, async (req, res) => {
+    const body = await readBody(req);
+    const summary = setSummary(body);
+    json(res, 200, { ok: true, summary, dashboard: getDashboard() });
   }],
 
   ['POST', /^\/api\/agents\/([\w-]+)\/status$/, async (req, res, ctx, url, params) => {
     const body = await readBody(req);
-    const agent = setAgentStatus(params[0], {
-      status: body.status,
-      bubble: body.bubble,
-    });
+    const agent = setAgentStatus(params[0], { status: body.status, bubble: body.bubble });
     if (!agent) return json(res, 404, { error: 'unknown_agent' });
-    json(res, 200, { ok: true, agent, state: getState() });
+    json(res, 200, { ok: true, agent, dashboard: getDashboard() });
   }],
 
-  ['PATCH', /^\/api\/agents\/([\w-]+)$/, async (req, res, ctx, url, params) => {
-    const body = await readBody(req);
-    const agent = setAgentConfig(params[0], body);
-    if (!agent) return json(res, 404, { error: 'unknown_agent' });
-    json(res, 200, { ok: true, agent, state: getState() });
-  }],
-
-  ['POST', /^\/api\/agents$/, async (req, res) => {
-    const body = await readBody(req);
-    if (!body.name) return json(res, 400, { error: 'name_required' });
-    const agent = addAgent(body);
-    json(res, 201, { ok: true, agent, state: getState() });
-  }],
-
-  ['POST', /^\/api\/checkin$/, async (req, res, ctx) => {
-    const state = getState();
-    const ownerName = state.owner.name;
+  ['POST', /^\/api\/checkin$/, async (req, res) => {
+    const dashboard = getDashboard();
+    const ownerName = dashboard.owner.name;
     const record = addCheckin(ownerName);
-    const message = addMessage({
-      authorId: 'giwon',
-      authorName: ownerName,
-      kind: 'user',
-      text: `출첵 ✅ (오늘 ${state.checkins.count + 1}번째)`,
+    setAgentStatus('dosol', {
+      status: 'online',
+      bubble: '출첵 확인했어요! 오늘 챙길 일정 다시 정리해 둘게요 🌟',
     });
-    const doongi = state.agents.find((a) => a.id === 'doongi');
-    if (doongi) {
-      setAgentStatus('doongi', {
-        status: 'online',
-        bubble: '출첵 확인했어요! 오늘 할 일 정리해서 올려둘게요 🌟',
-      });
-    }
-    json(res, 200, { ok: true, checkin: record, message, state: getState() });
+    json(res, 200, {
+      ok: true,
+      checkin: { ...record, count: getDashboard().checkins.count },
+      dashboard: getDashboard(),
+    });
   }],
 ];
 
@@ -228,7 +208,7 @@ load();
 server.listen(config.port, config.host, () => {
   const base = `http://${config.host}:${config.port}`;
   console.log('');
-  console.log('  🏢  AI 비서 오피스가 문을 열었습니다');
+  console.log('  🏠  도솔의 비서실이 문을 열었습니다');
   console.log(`      주소      ${base}`);
   console.log(`      방 비밀번호 ${config.password}`);
   console.log(`      API 키     ${config.apiKey}`);

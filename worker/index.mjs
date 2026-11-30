@@ -8,17 +8,27 @@
 import { officeConfig } from './config.mjs';
 import { clearCookie, identify, checkPassword, issueSession, sessionCookie } from './auth.mjs';
 import {
-  addAgent,
   addCheckin,
-  addMessage,
+  addItem,
+  deleteItem,
   ensureSeed,
-  getAgent,
-  getState,
-  setAgentConfig,
+  getDashboard,
   setAgentStatus,
+  setSummary,
+  updateItem,
+  SECTION_KEYS,
+  STATUSES,
 } from './db.mjs';
 
 const STARTED_AT = Date.now();
+
+/** /api/health 의 uptime(초). 워커 재시작·시계 오차로 음수나 epoch 값이 나오지 않게 방어합니다. */
+function uptimeSeconds() {
+  const start = Number(STARTED_AT);
+  if (!Number.isFinite(start) || start <= 0 || start > Date.now()) return 0;
+  const seconds = (Date.now() - start) / 1000;
+  return seconds >= 0 ? Math.round(seconds * 100) / 100 : 0;
+}
 
 const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -30,8 +40,6 @@ const json = (body, status = 200, headers = {}) =>
   new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, ...headers } });
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
-
-const IMAGE_DATA_URL = /^data:image\/(png|jpe?g|gif|webp);base64,/;
 
 async function readBody(request, cfg) {
   const declared = Number(request.headers.get('content-length') || 0);
@@ -50,8 +58,7 @@ const isHttps = (url) => url.protocol === 'https:';
 
 /** API 라우트 표: [method, RegExp, handler] — server/server.mjs 와 같은 순서·같은 응답 */
 const routes = [
-  ['GET', /^\/api\/health$/, async () =>
-    json({ ok: true, uptime: (Date.now() - STARTED_AT) / 1000 })],
+  ['GET', /^\/api\/health$/, async () => json({ ok: true, uptime: uptimeSeconds() })],
 
   ['POST', /^\/api\/login$/, async (request, { cfg, url }) => {
     const body = await readBody(request, cfg);
@@ -67,75 +74,61 @@ const routes = [
   ['POST', /^\/api\/logout$/, async (request, { cfg, url }) =>
     json({ ok: true }, 200, { 'Set-Cookie': clearCookie(isHttps(url)) })],
 
-  ['GET', /^\/api\/state$/, async (request, { cfg, env, url }) => {
-    const limit = Math.min(Number(url.searchParams.get('limit') || 80), 300);
-    return json(await getState(env, cfg, { limit }));
+  ['GET', /^\/api\/dashboard$/, async (request, { cfg, env }) => json(await getDashboard(env, cfg))],
+
+  // 예전 화면·스크립트 호환: /api/state 도 대시보드 전체를 돌려줍니다.
+  ['GET', /^\/api\/state$/, async (request, { cfg, env }) => json(await getDashboard(env, cfg))],
+
+  ['POST', /^\/api\/dashboard\/items$/, async (request, { cfg, env }) => {
+    const body = await readBody(request, cfg);
+    if (!body.section) return json({ error: 'section_required' }, 400);
+    if (!String(body.title || '').trim()) return json({ error: 'title_required' }, 400);
+    const item = await addItem(env, body);
+    if (!item) return json({ error: 'invalid_item' }, 400);
+    return json({ ok: true, item, dashboard: await getDashboard(env, cfg) }, 201);
   }],
 
-  ['POST', /^\/api\/messages$/, async (request, { cfg, env, actor }) => {
+  ['PATCH', /^\/api\/dashboard\/items\/([\w-]+)$/, async (request, { cfg, env, params }) => {
     const body = await readBody(request, cfg);
-    const text = String(body.text || '').trim().slice(0, 2000);
-    const image = typeof body.image === 'string' ? body.image : null;
-    if (!text && !image) return json({ error: 'empty_message' }, 400);
-    if (image && !IMAGE_DATA_URL.test(image)) return json({ error: 'unsupported_image' }, 400);
-    if (image && image.length > 7_000_000) return json({ error: 'image_too_large' }, 400);
+    if ('section' in body && !SECTION_KEYS.includes(body.section)) return json({ error: 'invalid_section' }, 400);
+    if ('status' in body && !STATUSES.includes(body.status)) return json({ error: 'invalid_status' }, 400);
+    const item = await updateItem(env, params[0], body);
+    if (!item) return json({ error: 'unknown_item' }, 404);
+    return json({ ok: true, item, dashboard: await getDashboard(env, cfg) });
+  }],
 
-    let authorId = 'giwon';
-    let authorName = cfg.roomOwner.name;
-    let kind = 'user';
+  ['DELETE', /^\/api\/dashboard\/items\/([\w-]+)$/, async (request, { cfg, env, params }) => {
+    const deleted = await deleteItem(env, params[0]);
+    if (!deleted) return json({ error: 'unknown_item' }, 404);
+    return json({ ok: true, deleted: true, dashboard: await getDashboard(env, cfg) });
+  }],
 
-    if (actor.role === 'agent') {
-      const requested = body.authorId || 'doongi';
-      const agent = await getAgent(env, requested);
-      if (!agent) return json({ error: 'unknown_author' }, 400);
-      authorId = agent.id;
-      authorName = agent.name;
-      kind = 'agent';
-    }
-
-    const message = await addMessage(env, cfg, { authorId, authorName, kind, text, image });
-    return json({ ok: true, message, state: await getState(env, cfg) }, 201);
+  ['PUT', /^\/api\/dashboard\/summary$/, async (request, { cfg, env }) => {
+    const body = await readBody(request, cfg);
+    const summary = await setSummary(env, body);
+    return json({ ok: true, summary, dashboard: await getDashboard(env, cfg) });
   }],
 
   ['POST', /^\/api\/agents\/([\w-]+)\/status$/, async (request, { cfg, env, params }) => {
     const body = await readBody(request, cfg);
     const agent = await setAgentStatus(env, params[0], { status: body.status, bubble: body.bubble });
     if (!agent) return json({ error: 'unknown_agent' }, 404);
-    return json({ ok: true, agent, state: await getState(env, cfg) });
-  }],
-
-  ['PATCH', /^\/api\/agents\/([\w-]+)$/, async (request, { cfg, env, params }) => {
-    const body = await readBody(request, cfg);
-    const agent = await setAgentConfig(env, params[0], body);
-    if (!agent) return json({ error: 'unknown_agent' }, 404);
-    return json({ ok: true, agent, state: await getState(env, cfg) });
-  }],
-
-  ['POST', /^\/api\/agents$/, async (request, { cfg, env }) => {
-    const body = await readBody(request, cfg);
-    if (!body.name) return json({ error: 'name_required' }, 400);
-    const agent = await addAgent(env, body);
-    return json({ ok: true, agent, state: await getState(env, cfg) }, 201);
+    return json({ ok: true, agent, dashboard: await getDashboard(env, cfg) });
   }],
 
   ['POST', /^\/api\/checkin$/, async (request, { cfg, env }) => {
-    const state = await getState(env, cfg, { limit: 1 });
-    const ownerName = state.owner.name;
+    const dashboard = await getDashboard(env, cfg);
+    const ownerName = dashboard.owner.name;
     const { record, count } = await addCheckin(env, ownerName);
-    const message = await addMessage(env, cfg, {
-      authorId: 'giwon',
-      authorName: ownerName,
-      kind: 'user',
-      text: `출첵 ✅ (오늘 ${count}번째)`,
+    await setAgentStatus(env, 'dosol', {
+      status: 'online',
+      bubble: '출첵 확인했어요! 오늘 챙길 일정 다시 정리해 둘게요 🌟',
     });
-    const doongi = state.agents.find((agent) => agent.id === 'doongi');
-    if (doongi) {
-      await setAgentStatus(env, 'doongi', {
-        status: 'online',
-        bubble: '출첵 확인했어요! 오늘 할 일 정리해서 올려둘게요 🌟',
-      });
-    }
-    return json({ ok: true, checkin: record, message, state: await getState(env, cfg) });
+    return json({
+      ok: true,
+      checkin: { ...record, count },
+      dashboard: await getDashboard(env, cfg),
+    });
   }],
 ];
 
@@ -166,7 +159,7 @@ export default {
     const { pathname } = url;
 
     try {
-      await ensureSeed(env, cfg);
+      await ensureSeed(env);
 
       if (pathname.startsWith('/api/')) {
         const actor = await identify(cfg, request);
@@ -174,7 +167,13 @@ export default {
         for (const [method, pattern, handler] of routes) {
           const match = pathname.match(pattern);
           if (match && request.method === method) {
-            return await handler(request, { cfg, env, url, actor: actor || { role: 'guest' }, params: match.slice(1) });
+            return await handler(request, {
+              cfg,
+              env,
+              url,
+              actor: actor || { role: 'guest' },
+              params: match.slice(1),
+            });
           }
         }
         return json({ error: 'unknown_api' }, 404);

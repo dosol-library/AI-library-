@@ -3,35 +3,34 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>입장 · AI 비서 오피스</title>
+    <meta name="theme-color" content="#F7F8FA" />
+    <title>입장 · 도솔의 비서실</title>
     <link rel="stylesheet" href="/css/style.css" />
   </head>
   <body class="login-body">
     <main class="login-card">
-      <div id="login-avatar"></div>
-      <h1>둥이의 오피스</h1>
-      <p class="sub">기원 님 전용 AI 비서 오피스 · 방 비밀번호를 입력해 주세요</p>
+      <div class="login-mark" aria-hidden="true">ㄷ</div>
+      <h1>도솔의 비서실</h1>
+      <p class="sub">비밀번호를 입력해 도솔의 비서실로 들어가세요</p>
 
       <form id="login-form" class="login-field">
-        <input type="password" id="password" name="password" placeholder="방 비밀번호" autocomplete="current-password" autofocus />
-        <button class="btn pink" type="submit" id="login-btn">들어가기</button>
+        <input
+          type="password"
+          id="password"
+          name="password"
+          placeholder="비밀번호"
+          autocomplete="current-password"
+          inputmode="numeric"
+          autofocus
+        />
+        <button class="btn" type="submit" id="login-btn">들어가기</button>
       </form>
       <div class="login-error" id="login-error" role="alert"></div>
 
-      <p class="login-note">
-        이 방은 비밀번호로 잠겨 있어요.<br />
-        외부에 배포할 때는 <b>OFFICE_PASSWORD</b> 환경변수로 비밀번호를 바꿔 주세요.
-      </p>
+      <p class="login-note">도솔이 기원 님의 일정·쇼핑·생활·심부름을 한 장에 모아 두었어요.</p>
     </main>
 
     <script type="module">
-      import { avatarSVG } from '/js/avatar.js';
-      document.getElementById('login-avatar').innerHTML = avatarSVG({
-        id: 'doongi',
-        color: '#FFD43B',
-        accent: '#E2A100',
-      });
-
       const form = document.getElementById('login-form');
       const error = document.getElementById('login-error');
       const btn = document.getElementById('login-btn');
