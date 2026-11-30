@@ -8,10 +8,18 @@
 
 import { readFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, normalize, sep } from 'node:path';
 import worker from '../worker/index.mjs';
+
+// D1 흉내에는 Node 내장 node:sqlite 를 씁니다 (Node 22.5 이상).
+let DatabaseSync;
+try {
+  ({ DatabaseSync } = await import('node:sqlite'));
+} catch {
+  console.error('이 테스트는 Node 22.5 이상이 필요합니다 (node:sqlite). 로컬 서버 자체는 Node 18 에서도 동작합니다.');
+  process.exit(1);
+}
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const PUBLIC_DIR = join(ROOT, 'public');

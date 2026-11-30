@@ -206,6 +206,7 @@ npm run test:all               # 위 두 개를 한 번에
 `test-worker.mjs` 는 `worker/index.mjs` 를 그대로 import 해서
 `migrations/0001_init.sql` 을 실제로 적용한 SQLite 위에서 API 를 호출합니다.
 wrangler 없이도 SQL·시드·인증·라우팅이 실제로 동작하는지 확인할 수 있습니다.
+(Node 22.5 이상의 내장 `node:sqlite` 를 쓰므로 이 테스트만 Node 22.5+ 가 필요합니다. 로컬 서버는 Node 18 에서도 동작합니다.)
 
 ---
 
